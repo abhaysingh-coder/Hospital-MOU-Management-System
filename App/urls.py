@@ -7,6 +7,7 @@ urlpatterns = [
     path("dashboard/", views.dashboard, name="dashboard"),
     path("facilities/", views.facility_list, name="facility_list"),
     path("facilities/add/", views.facility_add, name="facility_add"),
+    path("facilities/bulk-add/", views.facility_bulk_add, name="facility_bulk_add"),
     path("facilities/<int:facility_id>/", views.facility_detail, name="facility_detail"),
     path("facilities/<int:facility_id>/edit/", views.facility_edit, name="facility_edit"),
     path("facilities/<int:facility_id>/delete/", views.facility_delete, name="facility_delete"),

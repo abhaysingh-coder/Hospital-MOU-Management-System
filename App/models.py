@@ -1,4 +1,13 @@
+from calendar import monthrange
+from datetime import timedelta
+
 from django.db import models
+
+
+def calculate_contract_end_date(start_date, duration_years):
+    end_year = start_date.year + duration_years
+    end_day = min(start_date.day, monthrange(end_year, start_date.month)[1])
+    return start_date.replace(year=end_year, day=end_day) - timedelta(days=1)
 
 
 class FacilityInformation(models.Model):
@@ -37,8 +46,22 @@ class FacilityInformation(models.Model):
 
     contract_start_date = models.DateField(null=True, blank=True)
     contract_end_date = models.DateField(null=True, blank=True)
+    radio_lab_contract_end_date = models.DateField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if self.contract_start_date:
+            self.contract_end_date = calculate_contract_end_date(self.contract_start_date, 5)
+            self.radio_lab_contract_end_date = (
+                calculate_contract_end_date(self.contract_start_date, 7)
+                if self.radio_lab_name
+                else None
+            )
+        else:
+            self.contract_end_date = None
+            self.radio_lab_contract_end_date = None
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.hospital_name

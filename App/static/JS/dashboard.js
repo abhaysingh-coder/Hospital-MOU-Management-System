@@ -36,12 +36,13 @@ document.addEventListener('DOMContentLoaded', function () {
             });
 
             document.querySelectorAll('textarea[data-name-field], input[data-name-field]').forEach(function (addressField) {
-                const nameFieldName = addressField.dataset.nameField;
+                const nameFieldName = addressField.name.replace(/_address$/, '_name');
                 if (!nameFieldName) {
                     return;
                 }
 
-                const nameField = document.querySelector('[name="' + nameFieldName + '"]');
+                const form = addressField.closest('.facility-form') || document;
+                const nameField = form.querySelector('[name="' + nameFieldName + '"]');
                 if (!nameField) {
                     return;
                 }
@@ -65,6 +66,106 @@ document.addEventListener('DOMContentLoaded', function () {
         } catch (error) {
             console.warn('Unable to parse saved provider address recommendations.', error);
         }
+    }
+
+    function updateContractEndDate(form) {
+        const startField = form.querySelector('[name$="contract_start_date"]');
+        const endField = form.querySelector('[name$="contract_end_date"]');
+        const radioEndField = form.querySelector('[name$="radio_lab_contract_end_date"]');
+        const radioNameField = form.querySelector('[name$="radio_lab_name"]');
+        if (!startField || !endField) {
+            return;
+        }
+
+        const parts = startField.value.split('-').map(Number);
+        if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+            endField.value = '';
+            if (radioEndField) {
+                radioEndField.value = '';
+            }
+            return;
+        }
+
+        const [year, month, day] = parts;
+        function formattedEndDate(duration) {
+            const endYear = year + duration;
+            const endDay = Math.min(day, new Date(endYear, month, 0).getDate());
+            const endDate = new Date(endYear, month - 1, endDay - 1);
+            return [
+                endDate.getFullYear(),
+                String(endDate.getMonth() + 1).padStart(2, '0'),
+                String(endDate.getDate()).padStart(2, '0')
+            ].join('-');
+        }
+
+        endField.value = formattedEndDate(5);
+        if (radioEndField) {
+            radioEndField.value = radioNameField && radioNameField.value
+                ? formattedEndDate(7)
+                : '';
+        }
+    }
+
+    document.querySelectorAll('.facility-form, .form-panel form, #contract-form').forEach(function (form) {
+        updateContractEndDate(form);
+        form.addEventListener('input', function (event) {
+            if (event.target.matches('[name$="contract_start_date"], [name$="radio_lab_name"]')) {
+                updateContractEndDate(form);
+            }
+        });
+        form.addEventListener('change', function (event) {
+            if (event.target.matches('[name$="contract_start_date"], [name$="radio_lab_name"]')) {
+                updateContractEndDate(form);
+            }
+        });
+    });
+
+    const formset = document.querySelector('#facility-formset');
+    const addFacility = document.querySelector('#add-facility');
+    const facilityForms = document.querySelector('#facility-forms');
+    const emptyFacilityForm = document.querySelector('#empty-facility-form');
+    if (formset && addFacility && facilityForms && emptyFacilityForm) {
+        formset.addEventListener('input', function (event) {
+            if (!event.target.matches('[name$="contract_start_date"], [name$="radio_lab_name"]')) {
+                return;
+            }
+            const facilityForm = event.target.closest('.facility-form');
+            if (facilityForm) {
+                updateContractEndDate(facilityForm);
+            }
+        });
+        formset.addEventListener('change', function (event) {
+            if (!event.target.matches('[name$="contract_start_date"], [name$="radio_lab_name"]')) {
+                return;
+            }
+            const facilityForm = event.target.closest('.facility-form');
+            if (facilityForm) {
+                updateContractEndDate(facilityForm);
+            }
+        });
+
+        addFacility.addEventListener('click', function () {
+            const totalForms = formset.querySelector('[name$="-TOTAL_FORMS"]');
+            const formIndex = Number(totalForms.value);
+            const newForm = emptyFacilityForm.innerHTML.replace(/__prefix__/g, formIndex);
+            facilityForms.insertAdjacentHTML('beforeend', newForm);
+            totalForms.value = formIndex + 1;
+            const addedForm = facilityForms.lastElementChild;
+            addedForm.querySelector('.facility-number').textContent = formIndex + 1;
+            updateContractEndDate(addedForm);
+        });
+
+        formset.addEventListener('click', function (event) {
+            if (!event.target.classList.contains('remove-facility')) {
+                return;
+            }
+            const facilityForm = event.target.closest('.facility-form');
+            const deleteField = facilityForm.querySelector('input[name$="-DELETE"]');
+            if (deleteField) {
+                deleteField.checked = true;
+                facilityForm.hidden = true;
+            }
+        });
     }
 });
 

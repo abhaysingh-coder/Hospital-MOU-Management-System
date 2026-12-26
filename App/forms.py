@@ -1,8 +1,31 @@
 from django import forms
-from .models import FacilityInformation
+from .models import (
+    FacilityInformation,
+    calculate_contract_end_date,
+)
 
 
 class FacilityInformationForm(forms.ModelForm):
+    contract_end_date = forms.DateField(
+        required=False,
+        disabled=True,
+        widget=forms.DateInput(attrs={
+            "class": "form-control",
+            "type": "date",
+            "data-contract-end-date": "true",
+        }),
+        label="Standard Contract End Date (5 years)",
+    )
+    radio_lab_contract_end_date = forms.DateField(
+        required=False,
+        disabled=True,
+        widget=forms.DateInput(attrs={
+            "class": "form-control",
+            "type": "date",
+            "data-radio-contract-end-date": "true",
+        }),
+        label="Radio Lab Contract End Date (7 years)",
+    )
 
     class Meta:
         model = FacilityInformation
@@ -33,6 +56,7 @@ class FacilityInformationForm(forms.ModelForm):
             "lab_address",
             "contract_start_date",
             "contract_end_date",
+            "radio_lab_contract_end_date",
         ]
 
         widgets = {
@@ -143,11 +167,6 @@ class FacilityInformationForm(forms.ModelForm):
                 "class": "form-control",
                 "type": "date",
             }),
-
-            "contract_end_date": forms.DateInput(attrs={
-                "class": "form-control",
-                "type": "date",
-            }),
         }
 
         labels = {
@@ -175,5 +194,23 @@ class FacilityInformationForm(forms.ModelForm):
             "lab_name": "Laboratory Name",
             "lab_address": "Laboratory Address",
             "contract_start_date": "Contract Start Date",
-            "contract_end_date": "Contract End Date",
+            "contract_end_date": "Standard Contract End Date (5 years)",
+            "radio_lab_contract_end_date": "Radio Lab Contract End Date (7 years)",
         }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        start_date = cleaned_data.get("contract_start_date")
+
+        if start_date:
+            cleaned_data["contract_end_date"] = calculate_contract_end_date(start_date, 5)
+            cleaned_data["radio_lab_contract_end_date"] = (
+                calculate_contract_end_date(start_date, 7)
+                if cleaned_data.get("radio_lab_name")
+                else None
+            )
+        else:
+            cleaned_data["contract_end_date"] = None
+            cleaned_data["radio_lab_contract_end_date"] = None
+
+        return cleaned_data

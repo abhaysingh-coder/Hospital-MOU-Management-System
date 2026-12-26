@@ -1,3 +1,4 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -173,7 +174,7 @@
 
     <div class="form-container">
 
-        <form method="POST">
+        <form method="POST" id="contract-form">
 
             {% csrf_token %}
 
@@ -427,6 +428,7 @@
             <div class="section">
 
                 <h2>Contract Dates</h2>
+                <p>All MOUs use the same start date. End dates are one day before the 5-year anniversary, or one day before the 7-year anniversary for Radio Lab.</p>
 
                 <div class="field">
                     <label for="{{ form.contract_start_date.id_for_label }}">Contract Start Date</label>
@@ -435,9 +437,15 @@
                 </div>
 
                 <div class="field">
-                    <label for="{{ form.contract_end_date.id_for_label }}">Contract End Date</label>
+                    <label for="{{ form.contract_end_date.id_for_label }}">Standard Contract End Date (5 years)</label>
                     {{ form.contract_end_date }}
                     {{ form.contract_end_date.errors }}
+                </div>
+
+                <div class="field">
+                    <label for="{{ form.radio_lab_contract_end_date.id_for_label }}">Radio Lab Contract End Date (7 years)</label>
+                    {{ form.radio_lab_contract_end_date }}
+                    {{ form.radio_lab_contract_end_date.errors }}
                 </div>
 
             </div>
@@ -456,6 +464,8 @@
 
 </div>
 
+{{ provider_address_data|json_script:"provider-address-data" }}
+<script src="{% static 'JS/dashboard.js' %}"></script>
 </body>
 
 </html>

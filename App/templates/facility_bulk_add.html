@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Add Facilities in Bulk | Hospital MOU{% endblock %}
+{% block heading %}Add Facilities in Bulk{% endblock %}
+{% block content %}
+<section class="panel form-panel">
+    <p class="muted">Enter each facility separately. All MOUs share the start date; end dates are one day before the 5-year anniversary, or one day before the 7-year anniversary for Radio Lab.</p>
+    <form method="post" id="facility-formset">
+        {% csrf_token %}
+        {{ formset.management_form }}
+        <div id="facility-forms">
+            {% for form in formset %}
+            <section class="panel facility-form">
+                <h2>Facility <span class="facility-number">{{ forloop.counter }}</span></h2>
+                {{ form.non_field_errors }}
+                <div hidden>{{ form.DELETE }}</div>
+                {% for field in form %}
+                    {% if field.name != "DELETE" %}
+                    <div class="field">
+                        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <em>*</em>{% endif %}</label>
+                        {{ field }}
+                        {% if field.errors %}<div class="field-error">{{ field.errors|striptags }}</div>{% endif %}
+                    </div>
+                    {% endif %}
+                {% endfor %}
+                <button class="button secondary remove-facility" type="button">Remove this facility</button>
+            </section>
+            {% endfor %}
+        </div>
+        <div id="empty-facility-form" hidden>
+            <section class="panel facility-form">
+                <h2>Facility <span class="facility-number"></span></h2>
+                {{ formset.empty_form.non_field_errors }}
+                <div hidden>{{ formset.empty_form.DELETE }}</div>
+                {% for field in formset.empty_form %}
+                    {% if field.name != "DELETE" %}
+                    <div class="field">
+                        <label for="{{ field.id_for_label }}">{{ field.label }}{% if field.field.required %} <em>*</em>{% endif %}</label>
+                        {{ field }}
+                        {% if field.errors %}<div class="field-error">{{ field.errors|striptags }}</div>{% endif %}
+                    </div>
+                    {% endif %}
+                {% endfor %}
+                <button class="button secondary remove-facility" type="button">Remove this facility</button>
+            </section>
+        </div>
+        <div class="button-row">
+            <button class="button secondary" id="add-facility" type="button">+ Add another facility</button>
+            <button class="button" type="submit">Save All Facilities</button>
+        </div>
+    </form>
+</section>
+{{ provider_address_data|json_script:"provider-address-data" }}
+{% endblock %}

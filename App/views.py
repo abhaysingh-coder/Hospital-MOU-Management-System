@@ -1,12 +1,16 @@
 import os
+from io import BytesIO
 from datetime import timedelta
 from pathlib import Path
 from zipfile import BadZipFile
+from zipfile import ZipFile
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.db.models import Q
+from django.forms import modelformset_factory
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import render, redirect, get_object_or_404
 from django.utils import timezone
@@ -64,6 +68,16 @@ def _provider_address_data():
     return provider_data
 
 
+def _is_radio_mou(mou_type):
+    return str(mou_type).strip().lower() in {"radio_lab", "radio lab mou"}
+
+
+def _contract_end_date(facility, mou_type=None):
+    if _is_radio_mou(mou_type):
+        return getattr(facility, "radio_lab_contract_end_date", None)
+    return getattr(facility, "contract_end_date", None)
+
+
 @login_required
 def facility_information(request):
     if request.method == "POST":
@@ -81,13 +95,14 @@ def facility_information(request):
     })
 
 
-def _contract_status(facility, default="Generated"):
+def _contract_status(facility, default="Generated", mou_type=None):
     today = timezone.localdate()
-    if facility.contract_end_date and facility.contract_end_date < today:
+    end_date = _contract_end_date(facility, mou_type)
+    if end_date and end_date < today:
         return "Expired"
-    if facility.contract_start_date and facility.contract_end_date:
-        if facility.contract_start_date <= today <= facility.contract_end_date:
-            if (facility.contract_end_date - today).days <= 30:
+    if facility.contract_start_date and end_date:
+        if facility.contract_start_date <= today <= end_date:
+            if (end_date - today).days <= 30:
                 return "Expiring Soon"
             return "Active"
     return default
@@ -96,7 +111,11 @@ def _contract_status(facility, default="Generated"):
 def _history_rows(queryset):
     rows = list(queryset)
     for history in rows:
-        history.display_status = _contract_status(history.facility, history.status)
+        history.display_status = _contract_status(
+            history.facility,
+            history.status,
+            history.mou_type,
+        )
     return rows
 
 
@@ -107,8 +126,20 @@ def dashboard(request):
     month_start = timezone.localdate().replace(day=1)
     today = timezone.localdate()
     expiring = histories.filter(
-        facility__contract_end_date__gte=today,
-        facility__contract_end_date__lte=today + timedelta(days=30),
+        Q(
+            ~Q(mou_type__iexact="Radio Lab MOU"),
+            facility__contract_end_date__gte=today,
+            facility__contract_end_date__lte=today + timedelta(days=30),
+        )
+        | Q(
+            mou_type__iexact="Radio Lab MOU",
+            facility__radio_lab_contract_end_date__gte=today,
+            facility__radio_lab_contract_end_date__lte=today + timedelta(days=30),
+        )
+    )
+    expiring_rows = _history_rows(expiring)
+    expiring_rows.sort(
+        key=lambda history: _contract_end_date(history.facility, history.mou_type)
     )
     context = {
         "facility_count": facilities.count(),
@@ -117,7 +148,7 @@ def dashboard(request):
         "active_count": sum(row.display_status == "Active" for row in _history_rows(histories)),
         "expiring_count": expiring.count(),
         "recent_history": _history_rows(histories[:8]),
-        "expiring_history": _history_rows(expiring.order_by("facility__contract_end_date")[:8]),
+        "expiring_history": expiring_rows[:8],
     }
     return render(request, "dashboard.html", context)
 
@@ -144,6 +175,32 @@ def facility_add(request):
     return render(request, "facility_edit.html", {
         "form": form,
         "page_title": "Add Facility",
+        "provider_address_data": _provider_address_data(),
+    })
+
+
+@login_required
+def facility_bulk_add(request):
+    facility_form_set = modelformset_factory(
+        FacilityInformation,
+        form=FacilityInformationForm,
+        extra=1,
+        min_num=1,
+        validate_min=True,
+        can_delete=True,
+    )
+    formset = facility_form_set(
+        request.POST or None,
+        queryset=FacilityInformation.objects.none(),
+    )
+    if request.method == "POST" and formset.is_valid():
+        with transaction.atomic():
+            facilities = formset.save()
+        messages.success(request, f"{len(facilities)} facilities added successfully.")
+        return redirect("facility_list")
+
+    return render(request, "facility_bulk_add.html", {
+        "formset": formset,
         "provider_address_data": _provider_address_data(),
     })
 
@@ -205,18 +262,53 @@ def mou_documents(request):
 def generate_mou_page(request):
     facilities = FacilityInformation.objects.all()
     selected_facility = None
-    selected_type = request.GET.get("mou_type", "ambulance")
+    selected_types = request.GET.getlist("mou_type") or ["ambulance"]
     if request.method == "POST":
         selected_facility = get_object_or_404(FacilityInformation, id=request.POST.get("facility_id"))
-        selected_type = request.POST.get("mou_type", "")
-        return _generate_mou_response(request, selected_facility, selected_type)
+        selected_types = request.POST.getlist("mou_types")
+        if not selected_types and request.POST.get("mou_type"):
+            selected_types = [request.POST["mou_type"]]
+        valid_types = {item[0] for item in MOU_TYPES}
+        if (
+            not selected_types
+            or len(selected_types) != len(set(selected_types))
+            or any(mou_type not in valid_types for mou_type in selected_types)
+        ):
+            return HttpResponse("Select one or more valid MOU types.", status=400)
+        if len(selected_types) == 1:
+            response = _generate_mou_response(request, selected_facility, selected_types[0])
+            if response.status_code == 200:
+                messages.success(request, "MOU generated successfully.")
+            return response
+
+        archive = BytesIO()
+        with ZipFile(archive, "w") as mou_archive:
+            for mou_type in selected_types:
+                response = _generate_mou_response(request, selected_facility, mou_type)
+                if response.status_code != 200:
+                    response.close()
+                    return response
+                mou_archive.writestr(
+                    f"{mou_type}_MOU.docx",
+                    b"".join(response.streaming_content),
+                )
+                response.close()
+
+        messages.success(request, f"{len(selected_types)} MOUs generated successfully.")
+        archive.seek(0)
+        return FileResponse(
+            archive,
+            as_attachment=True,
+            filename="facility_mous.zip",
+            content_type="application/zip",
+        )
     facility_id = request.GET.get("facility_id")
     if facility_id:
         selected_facility = get_object_or_404(FacilityInformation, id=facility_id)
     return render(request, "generate_mou.html", {
         "facilities": facilities,
         "selected_facility": selected_facility,
-        "selected_type": selected_type,
+        "selected_types": selected_types,
         "mou_types": MOU_TYPES,
     })
 
@@ -229,12 +321,31 @@ def mou_history(request):
     if query:
         histories = histories.filter(Q(facility__hospital_name__icontains=query) | Q(mou_type__icontains=query))
     if status == "Active":
+        today = timezone.localdate()
         histories = histories.filter(
-            facility__contract_start_date__lte=timezone.localdate(),
-            facility__contract_end_date__gte=timezone.localdate(),
+            Q(
+                ~Q(mou_type__iexact="Radio Lab MOU"),
+                facility__contract_start_date__lte=today,
+                facility__contract_end_date__gte=today,
+            )
+            | Q(
+                mou_type__iexact="Radio Lab MOU",
+                facility__contract_start_date__lte=today,
+                facility__radio_lab_contract_end_date__gte=today,
+            )
         )
     elif status == "Expired":
-        histories = histories.filter(facility__contract_end_date__lt=timezone.localdate())
+        today = timezone.localdate()
+        histories = histories.filter(
+            Q(
+                ~Q(mou_type__iexact="Radio Lab MOU"),
+                facility__contract_end_date__lt=today,
+            )
+            | Q(
+                mou_type__iexact="Radio Lab MOU",
+                facility__radio_lab_contract_end_date__lt=today,
+            )
+        )
     elif status in {choice[0] for choice in MOUHistory.STATUS_CHOICES}:
         histories = histories.filter(status=status)
     return render(request, "mou_history.html", {
@@ -251,7 +362,8 @@ def mou_list(request, facility_id):
     return render(request, "mou_list.html", {"facility": facility})
 
 
-def _build_replacements(facility):
+def _build_replacements(facility, mou_type=None):
+    contract_end_date = _contract_end_date(facility, mou_type)
     field_values = {
         "hospital_name": facility.hospital_name,
         "hospital_address": facility.hospital_address,
@@ -269,6 +381,16 @@ def _build_replacements(facility):
         "radio_lab_address": facility.radio_lab_address,
         "lab_name": facility.lab_name,
         "lab_address": facility.lab_address,
+        "contract_start_date": (
+            facility.contract_start_date.strftime("%d/%m/%Y")
+            if getattr(facility, "contract_start_date", None)
+            else ""
+        ),
+        "contract_end_date": (
+            contract_end_date.strftime("%d/%m/%Y")
+            if contract_end_date
+            else ""
+        ),
     }
     replacements = {}
     for field_name, value in field_values.items():
@@ -393,7 +515,7 @@ def _generate_mou_response(request, facility, mou_type):
         document = Document(template_path)
     except (BadZipFile, OSError, ValueError):
         return HttpResponse("The selected MOU template could not be opened.", status=500)
-    replacements = _build_replacements(facility)
+    replacements = _build_replacements(facility, normalized_type)
     replace_text_in_document(document, replacements)
 
     output_directory = Path(settings.BASE_DIR) / "generated_mous"
@@ -410,7 +532,6 @@ def _generate_mou_response(request, facility, mou_type):
         mou_type=dict((item[0], item[1]) for item in MOU_TYPES).get(normalized_type, normalized_type),
         file_name=output_file.name,
     )
-    messages.success(request, "MOU generated successfully.")
     return FileResponse(
         output_file.open("rb"),
         as_attachment=True,
@@ -422,7 +543,10 @@ def _generate_mou_response(request, facility, mou_type):
 @login_required
 def generate_mou(request, facility_id, mou_type):
     facility = get_object_or_404(FacilityInformation, id=facility_id)
-    return _generate_mou_response(request, facility, mou_type)
+    response = _generate_mou_response(request, facility, mou_type)
+    if response.status_code == 200:
+        messages.success(request, "MOU generated successfully.")
+    return response
 
 
 @login_required
