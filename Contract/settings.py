@@ -143,9 +143,19 @@ ALLOWED_HOSTS = [
     'hospital-mou-management-system.onrender.com',
     'localhost',
     '127.0.0.1',
+    '172.29.155.37',
+    '0.0.0.0',
 ]
 if render_hostname:
     ALLOWED_HOSTS.append(render_hostname)
+
+lan_hosts = os.environ.get("LAN_HOSTS", "").strip()
+if lan_hosts:
+    ALLOWED_HOSTS.extend(
+        host.strip()
+        for host in lan_hosts.split(",")
+        if host.strip()
+    )
 
 CSRF_TRUSTED_ORIGINS = [
     'https://hospital-mou-management-system.onrender.com',
