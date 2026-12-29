@@ -79,9 +79,45 @@ WSGI_APPLICATION = 'Contract.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.0/ref/settings/#databases
 
-database_url = os.environ.get("DATABASE_URL")
+database_url = (
+    os.environ.get("DATABASE_URL")
+    or os.environ.get("SUPABASE_DATABASE_URL")
+    or os.environ.get("SUPABASE_DB_URL")
+)
 if database_url:
-    DATABASES = {"default": dj_database_url.parse(database_url)}
+    database_config = dj_database_url.parse(
+        database_url,
+        conn_max_age=int(os.environ.get("DATABASE_CONN_MAX_AGE", "600")),
+    )
+    database_options = database_config.setdefault("OPTIONS", {})
+
+    database_sslmode = os.environ.get("DATABASE_SSLMODE", "").strip()
+    if database_sslmode:
+        database_options["sslmode"] = database_sslmode
+    elif "sslmode" not in database_options:
+        database_options["sslmode"] = "require"
+
+    connect_timeout = os.environ.get("DATABASE_CONNECT_TIMEOUT", "").strip()
+    if connect_timeout:
+        database_options["connect_timeout"] = int(connect_timeout)
+
+    # PostgreSQL can accept an explicit IPv6 address through hostaddr.
+    # Use SUPABASE_IPV6_ADDRESS (for example 2406:da18:...) when DNS
+    # does not route the direct or pooler hostname over the required family.
+    database_hostaddr = os.environ.get("SUPABASE_IPV6_ADDRESS", "").strip()
+    if database_hostaddr:
+        database_options["hostaddr"] = database_hostaddr
+
+    # Optional hostname override for IPv4 poolers or IPv6 endpoints.
+    database_host = os.environ.get("SUPABASE_DATABASE_HOST", "").strip()
+    if database_host:
+        database_config["HOST"] = database_host
+
+    database_port = os.environ.get("SUPABASE_DATABASE_PORT", "").strip()
+    if database_port:
+        database_config["PORT"] = database_port
+
+    DATABASES = {"default": database_config}
 else:
     DATABASES = {
         "default": {
